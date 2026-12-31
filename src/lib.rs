@@ -14,7 +14,7 @@ pub mod matrix;
 pub mod math;
 pub mod md5;
 pub mod parallel;
-pub mod parser;
+pub mod parse;
 pub mod permutation;
 pub mod range;
 pub mod trie;
