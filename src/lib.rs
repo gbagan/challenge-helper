@@ -7,6 +7,7 @@ pub mod coord;
 pub mod frac;
 pub mod graph;
 pub mod grid;
+pub mod hash;
 pub mod heap;
 pub mod iter;
 pub mod knothash;
