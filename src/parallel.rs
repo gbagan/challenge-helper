@@ -14,6 +14,8 @@ pub trait ParallelIterator: Sized + Send {
 
     fn end(&self) -> usize;
 
+    fn current_num_threads(&self) -> usize;
+
     fn map<F, A>(self, f: F) -> Map<Self, F>
     where
         F: Fn(Self::Item) -> A + Sync + Send,
@@ -43,7 +45,7 @@ pub trait ParallelIterator: Sized + Send {
     {
         let counter = AtomicUsize::new(self.start());
         thread::scope(|scope| {
-            for _ in 0..THREADS {
+            for _ in 0..self.current_num_threads() {
                 scope.spawn(|| {
                     while let i = counter.fetch_add(1, Ordering::Relaxed) && i < self.end() {
                         if let Some(res) = self.get(i) {
@@ -59,10 +61,11 @@ pub trait ParallelIterator: Sized + Send {
     fn reduce<I, R>(self, id: I, r: R) -> Self::Item
     where
         I: Fn() -> Self::Item + Sync + Send,
+        Self::Item: Clone,
         R: Fn(&Self::Item, &Self::Item) -> Self::Item + Sync + Send,
         Self: Sized + Send + Sync,
     {
-        let mut results: [Self::Item; THREADS] = std::array::from_fn(|_| id());
+        let mut results = vec![id(); self.current_num_threads()];
         let counter = AtomicUsize::new(self.start());
         thread::scope(|scope| {
             for res in &mut results {
@@ -116,6 +119,7 @@ pub trait IntoParallelIterator {
 
 pub struct SliceIter<'a, T: Sync> {
     slice: &'a [T],
+    num_threads: usize,
 }
 
 impl<'a, T: Send + Sync + 'a> IntoParallelIterator for &'a [T] {
@@ -123,17 +127,21 @@ impl<'a, T: Send + Sync + 'a> IntoParallelIterator for &'a [T] {
     type Iter = SliceIter<'a, T>;
 
     fn par_iter(self) -> Self::Iter {
-        SliceIter { slice: self }
+        SliceIter { slice: self, num_threads: THREADS }
     }
 }
 
-impl<'a, T: Send + Sync> SliceIter<'a, T> {
+impl<'a, T: Send + Sync> SliceIter<'a, T> { 
+    pub fn num_threads(&self, n: usize) -> Self {
+        Self { slice: self.slice, num_threads: n }
+    }
+    
     pub fn chunks(&self, k: usize) -> ChunkIter<'a, T> {
-        ChunkIter { slice: self.slice, size: k  }
+        ChunkIter { slice: self.slice, size: k, num_threads: self.num_threads  }
     }
 
     pub fn chunks_with_index(&self, k: usize) -> ChunkWithIndexIter<'a, T> {
-        ChunkWithIndexIter { slice: self.slice, size: k  }
+        ChunkWithIndexIter { slice: self.slice, size: k, num_threads: self.num_threads  }
     }
 }
 
@@ -148,6 +156,10 @@ impl<'a, T: Send + Sync> ParallelIterator for SliceIter<'a, T> {
         0
     }
 
+    fn current_num_threads(&self) -> usize {
+        self.num_threads
+    }
+
     fn end(&self) -> usize {
         self.slice.len()
     }
@@ -158,6 +170,13 @@ impl<'a, T: Send + Sync> ParallelIterator for SliceIter<'a, T> {
 pub struct ChunkIter<'a, T: Sync> {
     slice: &'a [T],
     size: usize,
+    num_threads: usize,
+}
+
+impl<'a, T: Send + Sync> ChunkIter<'a, T>  {
+    pub fn num_threads(&self, n: usize) -> Self {
+        Self { slice: self.slice, size: self.size, num_threads: n }
+    }
 }
 
 impl<'a, T: Send + Sync> ParallelIterator for ChunkIter<'a, T>
@@ -178,11 +197,22 @@ where
     fn end(&self) -> usize {
         self.slice.len().div_ceil(self.size)
     }
+
+    fn current_num_threads(&self) -> usize {
+        self.num_threads
+    }
 }
 
 pub struct ChunkWithIndexIter<'a, T: Sync> {
     slice: &'a [T],
     size: usize,
+    num_threads: usize,
+}
+
+impl<'a, T: Send + Sync> ChunkWithIndexIter<'a, T>  {
+    pub fn num_threads(&self, n: usize) -> Self {
+        Self { slice: self.slice, size: self.size, num_threads: n }
+    }
 }
 
 impl<'a, T: Send + Sync> ParallelIterator for ChunkWithIndexIter<'a, T>
@@ -203,6 +233,10 @@ where
     fn end(&self) -> usize {
         self.slice.len().div_ceil(self.size)
     }
+
+    fn current_num_threads(&self) -> usize {
+        self.num_threads
+    }
 }
 
 
@@ -221,6 +255,13 @@ impl<'a, T: Send + Sync + 'a> IntoParallelIterator for &'a Vec<T> {
 
 pub struct RangeIter<T: Sync> {
     range: Range<T>,
+    num_threads: usize,
+}
+
+impl<T: Sync + Clone> RangeIter<T>  {
+    pub fn num_threads(&self, n: usize) -> Self {
+        Self { range: self.range.clone(), num_threads: n }
+    }
 }
 
 impl IntoParallelIterator for Range<usize> {
@@ -228,7 +269,7 @@ impl IntoParallelIterator for Range<usize> {
     type Iter = RangeIter<usize>;
 
     fn par_iter(self) -> Self::Iter {
-        RangeIter { range: self }
+        RangeIter { range: self, num_threads: THREADS }
     }
 }
 
@@ -248,12 +289,23 @@ where
     fn end(&self) -> usize {
         self.range.end
     }
+
+    fn current_num_threads(&self) -> usize {
+        self.num_threads
+    }
 }
 
 // inclusive ranges
 
 pub struct RangeInclusiveIter<T: Sync> {
     range: RangeInclusive<T>,
+    num_threads: usize,
+}
+
+impl<T: Sync + Clone> RangeInclusiveIter<T>  {
+    pub fn num_threads(&self, n: usize) -> Self {
+        Self { range: self.range.clone(), num_threads: n }
+    }
 }
 
 impl IntoParallelIterator for RangeInclusive<usize> {
@@ -261,7 +313,7 @@ impl IntoParallelIterator for RangeInclusive<usize> {
     type Iter = RangeInclusiveIter<usize>;
 
     fn par_iter(self) -> Self::Iter {
-        RangeInclusiveIter { range: self }
+        RangeInclusiveIter { range: self, num_threads: THREADS }
     }
 }
 
@@ -281,9 +333,11 @@ where
     fn end(&self) -> usize {
         self.range.end() + 1
     }
+
+    fn current_num_threads(&self) -> usize {
+        self.num_threads
+    }
 }
-
-
 
 // map
 
@@ -320,6 +374,10 @@ where
     fn end(&self) -> usize {
         self.base.end()
     }
+
+    fn current_num_threads(&self) -> usize {
+        self.base.current_num_threads()
+    }
 }
 
 // filter
@@ -355,6 +413,10 @@ where
 
     fn end(&self) -> usize {
         self.base.end()
+    }
+
+    fn current_num_threads(&self) -> usize {
+        self.base.current_num_threads()
     }
 }
 
@@ -393,4 +455,9 @@ where
     fn end(&self) -> usize {
         self.base.end()
     }
+
+    fn current_num_threads(&self) -> usize {
+        self.base.current_num_threads()
+    }
+
 }

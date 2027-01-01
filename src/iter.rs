@@ -1,5 +1,5 @@
 use core::hash::Hash;
-use ahash::{HashSet, HashMap, HashMapExt, HashSetExt};
+use crate::hash::*;
 use std::{marker::PhantomData, ops::AddAssign};
 use num_traits::{ConstZero, PrimInt};
 
